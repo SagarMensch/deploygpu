@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+.next/
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Environment
+.env
+.env.local
+
+# Uploads
+uploads/
+
+# Models (large GGUF files)
+models/*.gguf
+
+# IDE
+.vscode/
+.idea/
+
+# Docker volumes
+postgres-data/
+neo4j-data/
+opensearch-data/
+ollama-models/
+langflow-data/
+
+# OS
+.DS_Store
+Thumbs.db

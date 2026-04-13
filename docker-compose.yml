@@ -1,0 +1,181 @@
+# ================================================================
+# PharmaOps Intelligence -- Docker Compose (Production)
+# ================================================================
+# 100% on-premise stack for NVIDIA L4 GPU
+# Run: docker compose --env-file .env.production up -d
+# ================================================================
+
+services:
+  # --- PostgreSQL ---
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pharmaops
+      POSTGRES_PASSWORD: pharmaops_secure_2026
+      POSTGRES_DB: pharmaops
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pharmaops"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # --- Neo4j (Knowledge Graph) ---
+  neo4j:
+    image: neo4j:5-community
+    environment:
+      NEO4J_AUTH: neo4j/pharmaops_neo4j_2026
+      NEO4J_PLUGINS: '["apoc"]'
+    volumes:
+      - neo4j-data:/data
+      - neo4j-logs:/logs
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    restart: always
+    healthcheck:
+      test: ["CMD", "neo4j", "status"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # --- OpenSearch (Hybrid Search) ---
+  opensearch:
+    image: opensearchproject/opensearch:2.12.0
+    environment:
+      - discovery.type=single-node
+      - "OPENSEARCH_JAVA_OPTS=-Xms8g -Xmx8g"
+      - OPENSEARCH_INITIAL_ADMIN_PASSWORD=PharmaOps@2026!
+      - plugins.security.disabled=false
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    ports:
+      - "9200:9200"
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -k https://localhost:9200 -u admin:PharmaOps@2026! | grep -q 'opensearch'"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # --- OpenSearch Dashboards (optional monitoring) ---
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:2.12.0
+    environment:
+      OPENSEARCH_HOSTS: '["https://opensearch:9200"]'
+    ports:
+      - "5601:5601"
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    restart: always
+
+  # --- Ollama (Embedding Model) ---
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama-models:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    ports:
+      - "11434:11434"
+    restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # --- llama.cpp (LLM Inference - Qwen3-14B) ---
+  llamacpp:
+    image: ghcr.io/ggerganov/llama.cpp:server-cuda
+    volumes:
+      - ./models:/models
+    command: >
+      --model /models/qwen3-14b-q4_k_m.gguf
+      --ctx-size 32768
+      --n-gpu-layers 99
+      --port 8080
+      --host 0.0.0.0
+      --flash-attn
+      --parallel 4
+      --mlock
+      --threads 8
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    ports:
+      - "8080:8080"
+    restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # --- Langflow (Visual Pipeline Orchestration) ---
+  langflow:
+    image: langflowai/langflow:latest
+    environment:
+      - LANGFLOW_DATABASE_URL=sqlite:///./langflow.db
+      - LANGFLOW_SUPERUSER=admin
+      - LANGFLOW_SUPERUSER_PASSWORD=pharmaops_langflow_2026
+    volumes:
+      - langflow-data:/app/langflow
+    ports:
+      - "7860:7860"
+    restart: always
+
+  # --- Backend (FastAPI) ---
+  backend:
+    build: ./backend
+    env_file: .env.production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/uploads:/app/uploads
+    restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # --- Frontend (Next.js) ---
+  frontend:
+    build: ./frontend
+    environment:
+      - NEXT_PUBLIC_API_URL=http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    restart: always
+
+volumes:
+  postgres-data:
+  neo4j-data:
+  neo4j-logs:
+  opensearch-data:
+  ollama-models:
+  langflow-data:
